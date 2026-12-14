@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events'
 import { Emitter } from 'rettime'
 import { handleRequest } from './handle-request'
 import {
@@ -17,6 +18,7 @@ function createRequestHandling(signal: AbortSignal) {
   const controller = new RequestController(request, source)
 
   return {
+    request,
     source,
     emitter,
     handle() {
@@ -30,6 +32,36 @@ function createRequestHandling(signal: AbortSignal) {
     },
   }
 }
+
+it('settles the abort promise after a successful response', async () => {
+  const { emitter, handle } = createRequestHandling(
+    new AbortController().signal
+  )
+  emitter.on('request', ({ controller }) => {
+    controller.respondWith(new Response('hello world'))
+  })
+
+  const deferred = vi.spyOn(Promise, 'withResolvers')
+  try {
+    await handle()
+    const { promise } = deferred.mock.results[0].value
+    expect(await Promise.race([promise, 'pending'])).toBeUndefined()
+  } finally {
+    deferred.mockRestore()
+  }
+})
+
+it('removes the abort listener from the original signal when the request changes', async () => {
+  const { request, emitter, handle } = createRequestHandling(
+    new AbortController().signal
+  )
+  emitter.on('request', (event) => {
+    event.request = new Request('http://localhost/other')
+  })
+
+  await handle()
+  expect(getEventListeners(request.signal, 'abort')).toHaveLength(0)
+})
 
 it('errors the request when aborted while the request is pending', async () => {
   const abortController = new AbortController()

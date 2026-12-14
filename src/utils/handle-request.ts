@@ -89,26 +89,24 @@ export async function handleRequest(
     return false
   }
 
+  // The signal can be absent in React Native. Keep the original signal
+  // for cleanup even if a listener replaces the request.
+  const { signal } = options.request
+  if (signal?.aborted) {
+    await options.controller.errorWith(signal.reason)
+    return
+  }
+
   const requestAbortPromise = Promise.withResolvers<void>()
   let requestAbortReason: unknown
   let isRequestAborted = false
   const onAbort = () => {
     isRequestAborted = true
-    requestAbortReason = options.request.signal?.reason
+    requestAbortReason = signal?.reason
     requestAbortPromise.reject(requestAbortReason)
   }
 
-  /**
-   * @note `signal` is not always defined in React Native.
-   */
-  if (options.request.signal) {
-    if (options.request.signal.aborted) {
-      await options.controller.errorWith(options.request.signal.reason)
-      return
-    }
-
-    options.request.signal.addEventListener('abort', onAbort, { once: true })
-  }
+  signal?.addEventListener('abort', onAbort, { once: true })
 
   const [resultError] = await until(async () => {
     // Emit the "request" event and wait until all the listeners
@@ -142,7 +140,9 @@ export async function handleRequest(
     }
   })
 
-  options.request.signal?.removeEventListener('abort', onAbort)
+  signal?.removeEventListener('abort', onAbort)
+  // Promise.race doesn't settle the losing promises.
+  requestAbortPromise.resolve()
 
   // Handle the request being aborted while waiting for the request listeners.
   if (isRequestAborted) {
